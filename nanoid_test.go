@@ -43,10 +43,20 @@ func TestInvalidArguments(t *testing.T) {
 	for _, tc := range []struct {
 		alphabet string
 		size     int
-	}{{"", 1}, {"abc", 0}, {"abc", -1}, {string256() + "🙂", 1}, {"\xff", 1}, {"aa", 1}, {"aba", 1}, {"🙂🙂", 1}} {
+	}{{"", 1}, {"abc", 0}, {"abc", -1}, {"abc", MaxSize + 1}, {string256() + "🙂", 1}, {"\xff", 1}, {"aa", 1}, {"aba", 1}, {"🙂🙂", 1}} {
 		if _, err := Generate(tc.alphabet, tc.size); err == nil {
 			t.Errorf("expected error for alphabet %q and size %d", tc.alphabet, tc.size)
 		}
+	}
+}
+
+func TestMaxSize(t *testing.T) {
+	id, err := Generate("abc", MaxSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if utf8.RuneCountInString(id) != MaxSize || strings.Trim(id, "abc") != "" {
+		t.Fatalf("invalid max ID: length %d, %q", utf8.RuneCountInString(id), id)
 	}
 }
 

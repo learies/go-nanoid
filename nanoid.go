@@ -17,6 +17,8 @@ const (
 	Alphabet = "_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	// DefaultSize is the length of an ID from New.
 	DefaultSize = 21
+	// MaxSize is the longest ID Generate will make.
+	MaxSize = 4096
 )
 
 // New generates an ID using Alphabet and DefaultSize.
@@ -26,6 +28,7 @@ func New() (string, error) {
 
 // Generate generates an ID of size Unicode characters using alphabet.
 // The alphabet must contain between 1 and 256 unique characters.
+// Size must be between 1 and MaxSize.
 func Generate(alphabet string, size int) (string, error) {
 	return generate(rand.Reader, alphabet, size)
 }
@@ -46,8 +49,8 @@ func generate(random io.Reader, alphabet string, size int) (string, error) {
 		}
 		seen[letter] = struct{}{}
 	}
-	if size < 1 {
-		return "", errors.New("size must be greater than 0")
+	if size < 1 || size > MaxSize {
+		return "", fmt.Errorf("size must be between 1 and %d", MaxSize)
 	}
 	// One character has only one possible ID, so skip random bytes.
 	if len(letters) == 1 {
@@ -57,10 +60,9 @@ func generate(random io.Reader, alphabet string, size int) (string, error) {
 	// The mask is one less than a power of two. Indexes past the alphabet are
 	// skipped, so each character stays equally likely.
 	mask := (1 << bits.Len(uint(len(letters)-1))) - 1
-	// Some bytes are skipped, so read more than the batch needs. A long ID is
-	// read in batches of at most 4096 characters.
-	batchSize := min(size, 4096)
-	step := int(math.Ceil(1.6 * float64(mask) * float64(batchSize) / float64(len(letters))))
+	// Some bytes are skipped, so read more than the ID needs. Read again if that
+	// is not enough.
+	step := int(math.Ceil(1.6 * float64(mask) * float64(size) / float64(len(letters))))
 	buffer := make([]byte, step)
 	id := make([]rune, 0, size)
 	for len(id) < size {

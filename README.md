@@ -28,6 +28,6 @@ func main() {
 }
 ```
 
-`New()` uses the alphabet `_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ` and a length of 21. `Generate(alphabet, size)` takes a UTF-8 alphabet of 1 to 256 unique characters and a positive length in Unicode characters. A repeated character is an error. IDs can still collide.
+`New()` uses the alphabet `_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ` and a length of 21. `Generate(alphabet, size)` takes a UTF-8 alphabet of 1 to 256 unique characters and a length of 1 to 4096 Unicode characters. A repeated character is an error. IDs can still collide.
 
 Run tests with `go test ./...`.
