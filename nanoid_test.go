@@ -50,6 +50,14 @@ func TestInvalidArguments(t *testing.T) {
 	}
 }
 
+func TestSingleCharacterAlphabet(t *testing.T) {
+	// A one-character alphabet does not read random bytes.
+	id, err := generate(bytes.NewReader(nil), "🙂", 3)
+	if err != nil || id != "🙂🙂🙂" {
+		t.Fatalf("got %q, %v; want 🙂🙂🙂", id, err)
+	}
+}
+
 func TestRejectOutOfRangeIndices(t *testing.T) {
 	// Mask 3 rejects byte 3; the next batch supplies the last valid index.
 	id, err := generate(bytes.NewReader([]byte{3, 0, 3, 1, 3, 2, 0, 0, 0, 0}), "abc", 3)

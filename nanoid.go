@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"math/bits"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -38,11 +39,11 @@ func generate(random io.Reader, alphabet string, size int) (string, error) {
 	if size < 1 {
 		return "", errors.New("size must be greater than 0")
 	}
+	if len(letters) == 1 {
+		return strings.Repeat(string(letters[0]), size), nil
+	}
 
 	mask := (1 << bits.Len(uint(len(letters)-1))) - 1
-	if mask == 0 {
-		mask = 1
-	}
 	// Bound the buffer size; large IDs can consume multiple batches.
 	batchSize := min(size, 4096)
 	step := int(math.Ceil(1.6 * float64(mask) * float64(batchSize) / float64(len(letters))))
