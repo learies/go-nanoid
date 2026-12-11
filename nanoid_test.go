@@ -80,4 +80,79 @@ func TestRandomReadError(t *testing.T) {
 	if _, err := generate(bytes.NewReader(nil), "abc", 1); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected EOF, got %v", err)
 	}
+	if _, err := generate(bytes.NewReader(nil), "0123456789abcdef", 1); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF, got %v", err)
+	}
+}
+
+func TestNewGenerator(t *testing.T) {
+	g, err := NewGenerator("abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := g.Generate(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(id) != 32 || strings.Trim(id, "abc") != "" {
+		t.Fatalf("invalid ID: %q", id)
+	}
+	if _, err := NewGenerator("aa"); err == nil {
+		t.Fatal("expected duplicate error")
+	}
+	var zero Generator
+	if _, err := zero.Generate(1); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestPowerOfTwoReadsExactSize(t *testing.T) {
+	// 16 is a power of two, so each input byte becomes one character.
+	id, err := generate(bytes.NewReader([]byte{0, 15, 16, 31}), "0123456789abcdef", 4)
+	if err != nil || id != "0f0f" {
+		t.Fatalf("got %q, %v; want 0f0f", id, err)
+	}
+
+	id, err = generate(bytes.NewReader([]byte{0, 63, 64}), Alphabet, 3)
+	want := string([]byte{Alphabet[0], Alphabet[63], Alphabet[0]})
+	if err != nil || id != want {
+		t.Fatalf("got %q, %v; want %q", id, err, want)
+	}
+}
+
+func BenchmarkNew(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		id, err := New()
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = id
+	}
+}
+
+func BenchmarkGenerator(b *testing.B) {
+	g, err := NewGenerator("0123456789abcdef")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		id, err := g.Generate(16)
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = id
+	}
+}
+
+func BenchmarkGenerate(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		id, err := Generate("0123456789abcdef", 16)
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = id
+	}
 }

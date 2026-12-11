@@ -20,7 +20,11 @@ func main() {
 	}
 	fmt.Println(id)
 
-	id, err = nanoid.Generate("0123456789abcdef", 16)
+	gen, err := nanoid.NewGenerator("0123456789abcdef")
+	if err != nil {
+		log.Fatal(err)
+	}
+	id, err = gen.Generate(16)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -28,6 +32,16 @@ func main() {
 }
 ```
 
-`New()` uses the alphabet `_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ` and a length of 21. `Generate(alphabet, size)` takes a UTF-8 alphabet of 1 to 256 unique characters and a length of 1 to 4096 Unicode characters. A repeated character is an error. IDs can still collide.
+`New()` uses the alphabet `_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ` and a length of 21. `NewGenerator(alphabet)` checks a UTF-8 alphabet of 1 to 256 unique characters once; `Generate(size)` then makes IDs of 1 to 4096 Unicode characters. `Generate(alphabet, size)` does the same check on every call. A repeated character is an error. IDs can still collide.
+
+## Compared with UUID v4
+
+| | `New()` | UUID v4 |
+|---|---|---|
+| Length | 21 characters | 36 characters |
+| Random bits | 126 | 122 |
+| Alphabet | `A–Z`, `a–z`, `0–9`, `_`, `-` | `0–9`, `a–f`, and hyphens |
+
+The default alphabet has 64 characters, so each one carries 6 bits. UUID v4 uses 6 of its 128 bits for the version and variant. The 126 bits count only when letter case is kept.
 
 Run tests with `go test ./...`.

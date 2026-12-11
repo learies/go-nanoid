@@ -17,68 +17,200 @@ const (
 	Alphabet = "_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	// DefaultSize is the length of an ID from New.
 	DefaultSize = 21
-	// MaxSize is the longest ID Generate will make.
+	// MaxSize is the longest ID this package will make.
 	MaxSize = 4096
 )
 
+// Generator produces IDs for one alphabet.
+// A Generator is safe for concurrent use by multiple goroutines.
+type Generator struct {
+	// letters is an ASCII alphabet. Indexes are raw bytes.
+	letters string
+	// runes is a non-ASCII alphabet.
+	runes []rune
+	// mask keeps the low bits of a random byte. It is one less than a power of two.
+	mask int
+	// single is set when the alphabet has one character.
+	// That alphabet has only one possible ID, so generation skips random bytes.
+	single string
+}
+
+// defaultGenerator is the alphabet used by New.
+// Building it at startup keeps alphabet checks off the hot path.
+var defaultGenerator = mustGenerator(Alphabet)
+
+func mustGenerator(alphabet string) Generator {
+	g, err := NewGenerator(alphabet)
+	if err != nil {
+		panic(err)
+	}
+	return g
+}
+
 // New generates an ID using Alphabet and DefaultSize.
 func New() (string, error) {
-	return Generate(Alphabet, DefaultSize)
+	return defaultGenerator.generate(rand.Reader, DefaultSize)
 }
 
 // Generate generates an ID of size Unicode characters using alphabet.
 // The alphabet must contain between 1 and 256 unique characters.
 // Size must be between 1 and MaxSize.
+// Generate checks the alphabet on every call. To reuse an alphabet, use NewGenerator.
 func Generate(alphabet string, size int) (string, error) {
 	return generate(rand.Reader, alphabet, size)
 }
 
-func generate(random io.Reader, alphabet string, size int) (string, error) {
+// NewGenerator checks alphabet once and returns a Generator for it.
+// The alphabet must be valid UTF-8 and contain between 1 and 256 unique characters.
+func NewGenerator(alphabet string) (Generator, error) {
 	if !utf8.ValidString(alphabet) {
-		return "", errors.New("alphabet must be valid UTF-8")
+		return Generator{}, errors.New("alphabet must be valid UTF-8")
 	}
 	letters := []rune(alphabet)
 	if len(letters) == 0 || len(letters) > 256 {
-		return "", errors.New("alphabet must contain between 1 and 256 characters")
+		return Generator{}, errors.New("alphabet must contain between 1 and 256 characters")
 	}
 	// A repeated character would be chosen more often than the others.
 	seen := make(map[rune]struct{}, len(letters))
+	ascii := true
 	for _, letter := range letters {
+		if letter >= utf8.RuneSelf {
+			ascii = false
+		}
 		if _, ok := seen[letter]; ok {
-			return "", errors.New("alphabet contains duplicate characters")
+			return Generator{}, errors.New("alphabet contains duplicate characters")
 		}
 		seen[letter] = struct{}{}
+	}
+	if len(letters) == 1 {
+		return Generator{single: string(letters[0])}, nil
+	}
+	g := Generator{mask: (1 << bits.Len(uint(len(letters)-1))) - 1}
+	if ascii {
+		// ASCII letters are single bytes, so the string itself is the lookup table.
+		g.letters = alphabet
+		return g, nil
+	}
+	g.runes = letters
+	return g, nil
+}
+
+// Generate returns an ID of size Unicode characters.
+// Size must be between 1 and MaxSize.
+func (g Generator) Generate(size int) (string, error) {
+	return g.generate(rand.Reader, size)
+}
+
+func (g Generator) generate(random io.Reader, size int) (string, error) {
+	if g.single == "" && g.letters == "" && len(g.runes) == 0 {
+		return "", errors.New("generator is uninitialized")
 	}
 	if size < 1 || size > MaxSize {
 		return "", fmt.Errorf("size must be between 1 and %d", MaxSize)
 	}
-	// One character has only one possible ID, so skip random bytes.
-	if len(letters) == 1 {
-		return strings.Repeat(string(letters[0]), size), nil
+	if g.single != "" {
+		return strings.Repeat(g.single, size), nil
+	}
+	if g.letters != "" {
+		return g.generateASCII(random, size)
+	}
+	return g.generateRunes(random, size)
+}
+
+func (g Generator) generateASCII(random io.Reader, size int) (string, error) {
+	// A power-of-two length makes every masked byte a valid index.
+	if g.mask == len(g.letters)-1 {
+		id := make([]byte, size)
+		if err := readRandom(random, id); err != nil {
+			return "", err
+		}
+		for i, b := range id {
+			id[i] = g.letters[int(b)&g.mask]
+		}
+		return string(id), nil
 	}
 
-	// The mask is one less than a power of two. Indexes past the alphabet are
-	// skipped, so each character stays equally likely.
-	mask := (1 << bits.Len(uint(len(letters)-1))) - 1
-	// Some bytes are skipped, so read more than the ID needs. Read again if that
-	// is not enough.
-	step := int(math.Ceil(1.6 * float64(mask) * float64(size) / float64(len(letters))))
+	step := batchSize(g.mask, size, len(g.letters))
 	buffer := make([]byte, step)
-	id := make([]rune, 0, size)
+	id := make([]byte, 0, size)
 	for len(id) < size {
-		if _, err := io.ReadFull(random, buffer); err != nil {
-			return "", fmt.Errorf("read random bytes: %w", err)
+		if err := readRandom(random, buffer); err != nil {
+			return "", err
 		}
 		for _, value := range buffer {
-			index := int(value) & mask
-			if index >= len(letters) {
+			index := int(value) & g.mask
+			if index >= len(g.letters) {
 				continue
 			}
-			id = append(id, letters[index])
+			id = append(id, g.letters[index])
 			if len(id) == size {
 				break
 			}
 		}
 	}
 	return string(id), nil
+}
+
+func (g Generator) generateRunes(random io.Reader, size int) (string, error) {
+	n := len(g.runes)
+	if g.mask == n-1 {
+		raw := make([]byte, size)
+		if err := readRandom(random, raw); err != nil {
+			return "", err
+		}
+		id := make([]rune, size)
+		for i, value := range raw {
+			id[i] = g.runes[int(value)&g.mask]
+		}
+		return string(id), nil
+	}
+
+	// Some bytes are skipped, so read more than the ID needs. Read again if that
+	// is not enough.
+	step := batchSize(g.mask, size, n)
+	buffer := make([]byte, step)
+	id := make([]rune, 0, size)
+	for len(id) < size {
+		if err := readRandom(random, buffer); err != nil {
+			return "", err
+		}
+		for _, value := range buffer {
+			index := int(value) & g.mask
+			if index >= n {
+				continue
+			}
+			id = append(id, g.runes[index])
+			if len(id) == size {
+				break
+			}
+		}
+	}
+	return string(id), nil
+}
+
+func batchSize(mask, size, alphabetLen int) int {
+	return int(math.Ceil(1.6 * float64(mask) * float64(size) / float64(alphabetLen)))
+}
+
+func readRandom(random io.Reader, buf []byte) error {
+	if _, err := io.ReadFull(random, buf); err != nil {
+		return fmt.Errorf("read random bytes: %w", err)
+	}
+	return nil
+}
+
+func generate(random io.Reader, alphabet string, size int) (string, error) {
+	var (
+		g   Generator
+		err error
+	)
+	if alphabet == Alphabet {
+		g = defaultGenerator
+	} else {
+		g, err = NewGenerator(alphabet)
+		if err != nil {
+			return "", err
+		}
+	}
+	return g.generate(random, size)
 }
