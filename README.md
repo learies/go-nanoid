@@ -4,6 +4,8 @@ A Go library that makes random IDs with `crypto/rand`.
 Each character is picked at random from the alphabet, with an equal chance for each one.
 With the alphabet `ABC`, a 3-character ID could be `BAC` or even `AAA`.
 
+Requires Go 1.24.0 or later.
+
 ```go
 package main
 
