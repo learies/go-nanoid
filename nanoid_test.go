@@ -39,6 +39,20 @@ func string256() string {
 	return string(letters)
 }
 
+func TestAlphabetByteLimit(t *testing.T) {
+	letters := make([]rune, 256)
+	for i := range letters {
+		letters[i] = 0x10000 + rune(i) // Each rune occupies four UTF-8 bytes.
+	}
+	alphabet := string(letters)
+	if _, err := NewGenerator(alphabet); err != nil {
+		t.Fatalf("1024-byte alphabet: %v", err)
+	}
+	if _, err := NewGenerator(alphabet + "a"); err == nil {
+		t.Fatal("accepted a 1025-byte alphabet")
+	}
+}
+
 func TestInvalidArguments(t *testing.T) {
 	for _, tc := range []struct {
 		alphabet string
@@ -73,6 +87,24 @@ func TestRejectOutOfRangeIndices(t *testing.T) {
 	id, err := generate(bytes.NewReader([]byte{3, 0, 3, 1, 3, 2, 0, 0, 0, 0}), "abc", 3)
 	if err != nil || id != "abc" {
 		t.Fatalf("got %q, %v; want abc", id, err)
+	}
+}
+
+func TestUnicodeIndices(t *testing.T) {
+	for _, tc := range []struct {
+		name, alphabet, want string
+		input                []byte
+	}{
+		{"power of two", "я界🙂é", "éя🙂界", []byte{255, 4, 6, 1}},
+		// Masked index 3 is rejected; the final rune comes from the next batch.
+		{"with rejection", "я界🙂", "🙂я界", []byte{3, 6, 7, 4, 255, 5, 0, 0, 0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := generate(bytes.NewReader(tc.input), tc.alphabet, utf8.RuneCountInString(tc.want))
+			if err != nil || id != tc.want {
+				t.Fatalf("got %q, %v; want %q", id, err, tc.want)
+			}
+		})
 	}
 }
 

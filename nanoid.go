@@ -19,10 +19,15 @@ const (
 	DefaultSize = 21
 	// MaxSize is the longest ID this package will make.
 	MaxSize = 4096
+	// One random byte can select at most 256 different characters.
+	maxAlphabetLen = 256
 )
 
+var errAlphabetSize = errors.New("alphabet must contain between 1 and 256 characters")
+
 // Generator produces IDs for one alphabet.
-// A Generator is safe for concurrent use by multiple goroutines.
+// Create one with NewGenerator. Calling Generate on the zero value returns an error.
+// Multiple goroutines can use the same Generator at the same time.
 type Generator struct {
 	// letters is an ASCII alphabet. Indexes are raw bytes.
 	letters string
@@ -35,8 +40,7 @@ type Generator struct {
 	single string
 }
 
-// defaultGenerator is the alphabet used by New.
-// Building it at startup keeps alphabet checks off the hot path.
+// Check the default alphabet once so New can reuse it on every call.
 var defaultGenerator = mustGenerator(Alphabet)
 
 func mustGenerator(alphabet string) Generator {
@@ -52,10 +56,10 @@ func New() (string, error) {
 	return defaultGenerator.generate(rand.Reader, DefaultSize)
 }
 
-// Generate generates an ID of size Unicode characters using alphabet.
+// Generate returns an ID with size runes (Unicode code points) from alphabet.
 // The alphabet must contain between 1 and 256 unique characters.
 // Size must be between 1 and MaxSize.
-// Generate checks the alphabet on every call. To reuse an alphabet, use NewGenerator.
+// Generate checks custom alphabets on every call. To reuse one, use NewGenerator.
 func Generate(alphabet string, size int) (string, error) {
 	return generate(rand.Reader, alphabet, size)
 }
@@ -63,12 +67,16 @@ func Generate(alphabet string, size int) (string, error) {
 // NewGenerator checks alphabet once and returns a Generator for it.
 // The alphabet must be valid UTF-8 and contain between 1 and 256 unique characters.
 func NewGenerator(alphabet string) (Generator, error) {
+	// A rune uses at most four UTF-8 bytes. Reject longer input before making a rune slice.
+	if len(alphabet) == 0 || len(alphabet) > maxAlphabetLen*utf8.UTFMax {
+		return Generator{}, errAlphabetSize
+	}
 	if !utf8.ValidString(alphabet) {
 		return Generator{}, errors.New("alphabet must be valid UTF-8")
 	}
 	letters := []rune(alphabet)
-	if len(letters) == 0 || len(letters) > 256 {
-		return Generator{}, errors.New("alphabet must contain between 1 and 256 characters")
+	if len(letters) > maxAlphabetLen {
+		return Generator{}, errAlphabetSize
 	}
 	// A repeated character would be chosen more often than the others.
 	seen := make(map[rune]struct{}, len(letters))
@@ -85,6 +93,8 @@ func NewGenerator(alphabet string) (Generator, error) {
 	if len(letters) == 1 {
 		return Generator{single: string(letters[0])}, nil
 	}
+	// Keep just enough bits for the last index. For five letters, the mask is 7:
+	// indices 0 to 4 select a letter; we skip 5 to 7 so each letter is equally likely.
 	g := Generator{mask: (1 << bits.Len(uint(len(letters)-1))) - 1}
 	if ascii {
 		// ASCII letters are single bytes, so the string itself is the lookup table.
@@ -95,7 +105,7 @@ func NewGenerator(alphabet string) (Generator, error) {
 	return g, nil
 }
 
-// Generate returns an ID of size Unicode characters.
+// Generate returns an ID with size runes from the generator's alphabet.
 // Size must be between 1 and MaxSize.
 func (g Generator) Generate(size int) (string, error) {
 	return g.generate(rand.Reader, size)
@@ -165,8 +175,6 @@ func (g Generator) generateRunes(random io.Reader, size int) (string, error) {
 		return string(id), nil
 	}
 
-	// Some bytes are skipped, so read more than the ID needs. Read again if that
-	// is not enough.
 	step := batchSize(g.mask, size, n)
 	buffer := make([]byte, step)
 	id := make([]rune, 0, size)
@@ -188,6 +196,8 @@ func (g Generator) generateRunes(random io.Reader, size int) (string, error) {
 	return string(id), nil
 }
 
+// Read extra bytes to allow for skipped indices. The factor 1.6 helps avoid
+// a second read but does not change which characters are picked.
 func batchSize(mask, size, alphabetLen int) int {
 	return int(math.Ceil(1.6 * float64(mask) * float64(size) / float64(alphabetLen)))
 }
