@@ -1,7 +1,8 @@
 # go-nanoid
 
 A Go library that makes random IDs with `crypto/rand`.
-Bytes outside the alphabet are skipped, so each character is equally likely.
+Each character is picked at random from the alphabet, with an equal chance for each one.
+With the alphabet `ABC`, a 3-character ID could be `BAC` or even `AAA`.
 
 ```go
 package main
