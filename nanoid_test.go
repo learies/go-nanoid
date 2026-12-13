@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 )
 
+// TestNew checks the length and alphabet of a default ID.
 func TestNew(t *testing.T) {
 	id, err := New()
 	if err != nil {
@@ -19,6 +20,7 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// TestGenerate checks the rune count and allowed characters for several alphabets.
 func TestGenerate(t *testing.T) {
 	for _, alphabet := range []string{"x", "abc", "аб🙂", string256()} {
 		id, err := Generate(alphabet, 100)
@@ -31,6 +33,7 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// string256 returns an alphabet with 256 distinct runes, the largest allowed size.
 func string256() string {
 	letters := make([]rune, 256)
 	for i := range letters {
@@ -39,6 +42,26 @@ func string256() string {
 	return string(letters)
 }
 
+// TestASCIIAlphabetBoundary checks all 128 ASCII bytes and the first non-ASCII rune.
+func TestASCIIAlphabetBoundary(t *testing.T) {
+	ascii := make([]byte, utf8.RuneSelf)
+	for i := range ascii {
+		ascii[i] = byte(i)
+	}
+	id, err := generate(bytes.NewReader(ascii), string(ascii), len(ascii))
+	if err != nil || id != string(ascii) {
+		t.Fatalf("full ASCII alphabet: got %q, %v", id, err)
+	}
+	if _, err := NewGenerator("\x7fa\x7f"); err == nil {
+		t.Fatal("accepted a duplicate ASCII character")
+	}
+	id, err = generate(bytes.NewReader([]byte{0, 1}), "\x7f\u0080", 2)
+	if err != nil || id != "\x7f\u0080" {
+		t.Fatalf("mixed alphabet: got %q, %v", id, err)
+	}
+}
+
+// TestAlphabetByteLimit checks the byte limit using runes that each take four bytes.
 func TestAlphabetByteLimit(t *testing.T) {
 	letters := make([]rune, 256)
 	for i := range letters {
@@ -53,6 +76,7 @@ func TestAlphabetByteLimit(t *testing.T) {
 	}
 }
 
+// TestInvalidArguments checks that invalid alphabets and sizes return errors.
 func TestInvalidArguments(t *testing.T) {
 	for _, tc := range []struct {
 		alphabet string
@@ -64,6 +88,7 @@ func TestInvalidArguments(t *testing.T) {
 	}
 }
 
+// TestMaxSize checks that the longest allowed ID has the requested number of runes.
 func TestMaxSize(t *testing.T) {
 	id, err := Generate("abc", MaxSize)
 	if err != nil {
@@ -74,14 +99,15 @@ func TestMaxSize(t *testing.T) {
 	}
 }
 
+// TestSingleCharacterAlphabet checks that a single rune repeats even when the reader is empty.
 func TestSingleCharacterAlphabet(t *testing.T) {
-	// A one-character alphabet does not read random bytes.
 	id, err := generate(bytes.NewReader(nil), "🙂", 3)
 	if err != nil || id != "🙂🙂🙂" {
 		t.Fatalf("got %q, %v; want 🙂🙂🙂", id, err)
 	}
 }
 
+// TestRejectOutOfRangeIndices checks that generation skips invalid indices and reads more bytes.
 func TestRejectOutOfRangeIndices(t *testing.T) {
 	// Mask 3 rejects byte 3; the next batch supplies the last valid index.
 	id, err := generate(bytes.NewReader([]byte{3, 0, 3, 1, 3, 2, 0, 0, 0, 0}), "abc", 3)
@@ -90,6 +116,7 @@ func TestRejectOutOfRangeIndices(t *testing.T) {
 	}
 }
 
+// TestUnicodeIndices checks which runes are selected from a known sequence of bytes.
 func TestUnicodeIndices(t *testing.T) {
 	for _, tc := range []struct {
 		name, alphabet, want string
@@ -108,6 +135,7 @@ func TestUnicodeIndices(t *testing.T) {
 	}
 }
 
+// TestRandomReadError checks that callers can detect EOF with errors.Is.
 func TestRandomReadError(t *testing.T) {
 	if _, err := generate(bytes.NewReader(nil), "abc", 1); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected EOF, got %v", err)
@@ -117,6 +145,7 @@ func TestRandomReadError(t *testing.T) {
 	}
 }
 
+// TestNewGenerator checks a valid generator, a duplicate letter, and an uninitialized generator.
 func TestNewGenerator(t *testing.T) {
 	g, err := NewGenerator("abc")
 	if err != nil {
@@ -138,8 +167,9 @@ func TestNewGenerator(t *testing.T) {
 	}
 }
 
+// TestPowerOfTwoReadsExactSize checks that one random byte per character is enough
+// when the alphabet length is a power of two.
 func TestPowerOfTwoReadsExactSize(t *testing.T) {
-	// 16 is a power of two, so each input byte becomes one character.
 	id, err := generate(bytes.NewReader([]byte{0, 15, 16, 31}), "0123456789abcdef", 4)
 	if err != nil || id != "0f0f" {
 		t.Fatalf("got %q, %v; want 0f0f", id, err)
@@ -149,42 +179,5 @@ func TestPowerOfTwoReadsExactSize(t *testing.T) {
 	want := string([]byte{Alphabet[0], Alphabet[63], Alphabet[0]})
 	if err != nil || id != want {
 		t.Fatalf("got %q, %v; want %q", id, err, want)
-	}
-}
-
-func BenchmarkNew(b *testing.B) {
-	b.ReportAllocs()
-	for b.Loop() {
-		id, err := New()
-		if err != nil {
-			b.Fatal(err)
-		}
-		_ = id
-	}
-}
-
-func BenchmarkGenerator(b *testing.B) {
-	g, err := NewGenerator("0123456789abcdef")
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		id, err := g.Generate(16)
-		if err != nil {
-			b.Fatal(err)
-		}
-		_ = id
-	}
-}
-
-func BenchmarkGenerate(b *testing.B) {
-	b.ReportAllocs()
-	for b.Loop() {
-		id, err := Generate("0123456789abcdef", 16)
-		if err != nil {
-			b.Fatal(err)
-		}
-		_ = id
 	}
 }
