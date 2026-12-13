@@ -39,6 +39,24 @@ func string256() string {
 	return string(letters)
 }
 
+func TestASCIIAlphabetBoundary(t *testing.T) {
+	ascii := make([]byte, utf8.RuneSelf)
+	for i := range ascii {
+		ascii[i] = byte(i)
+	}
+	id, err := generate(bytes.NewReader(ascii), string(ascii), len(ascii))
+	if err != nil || id != string(ascii) {
+		t.Fatalf("full ASCII alphabet: got %q, %v", id, err)
+	}
+	if _, err := NewGenerator("\x7fa\x7f"); err == nil {
+		t.Fatal("accepted a duplicate ASCII character")
+	}
+	id, err = generate(bytes.NewReader([]byte{0, 1}), "\x7f\u0080", 2)
+	if err != nil || id != "\x7f\u0080" {
+		t.Fatalf("mixed alphabet: got %q, %v", id, err)
+	}
+}
+
 func TestAlphabetByteLimit(t *testing.T) {
 	letters := make([]rune, 256)
 	for i := range letters {

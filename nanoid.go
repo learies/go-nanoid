@@ -23,7 +23,10 @@ const (
 	maxAlphabetLen = 256
 )
 
-var errAlphabetSize = errors.New("alphabet must contain between 1 and 256 characters")
+var (
+	errAlphabetSize = errors.New("alphabet must contain between 1 and 256 characters")
+	errDuplicate    = errors.New("alphabet contains duplicate characters")
+)
 
 // Generator produces IDs for one alphabet.
 // Create one with NewGenerator. Calling Generate on the zero value returns an error.
@@ -71,6 +74,22 @@ func NewGenerator(alphabet string) (Generator, error) {
 	if len(alphabet) == 0 || len(alphabet) > maxAlphabetLen*utf8.UTFMax {
 		return Generator{}, errAlphabetSize
 	}
+	// A valid ASCII alphabet can contain at most 128 distinct bytes.
+	if len(alphabet) <= utf8.RuneSelf && isASCII(alphabet) {
+		var seen [utf8.RuneSelf]bool
+		for i := 0; i < len(alphabet); i++ {
+			letter := alphabet[i]
+			if seen[letter] {
+				return Generator{}, errDuplicate
+			}
+			seen[letter] = true
+		}
+		if len(alphabet) == 1 {
+			return Generator{single: alphabet}, nil
+		}
+		return Generator{letters: alphabet, mask: indexMask(len(alphabet))}, nil
+	}
+
 	if !utf8.ValidString(alphabet) {
 		return Generator{}, errors.New("alphabet must be valid UTF-8")
 	}
@@ -80,29 +99,30 @@ func NewGenerator(alphabet string) (Generator, error) {
 	}
 	// A repeated character would be chosen more often than the others.
 	seen := make(map[rune]struct{}, len(letters))
-	ascii := true
 	for _, letter := range letters {
-		if letter >= utf8.RuneSelf {
-			ascii = false
-		}
 		if _, ok := seen[letter]; ok {
-			return Generator{}, errors.New("alphabet contains duplicate characters")
+			return Generator{}, errDuplicate
 		}
 		seen[letter] = struct{}{}
 	}
 	if len(letters) == 1 {
 		return Generator{single: string(letters[0])}, nil
 	}
-	// Keep just enough bits for the last index. For five letters, the mask is 7:
-	// indices 0 to 4 select a letter; we skip 5 to 7 so each letter is equally likely.
-	g := Generator{mask: (1 << bits.Len(uint(len(letters)-1))) - 1}
-	if ascii {
-		// ASCII letters are single bytes, so the string itself is the lookup table.
-		g.letters = alphabet
-		return g, nil
+	return Generator{runes: letters, mask: indexMask(len(letters))}, nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
 	}
-	g.runes = letters
-	return g, nil
+	return true
+}
+
+// For five letters, the mask is 7. We skip indices 5 to 7 to keep the odds equal.
+func indexMask(n int) int {
+	return (1 << bits.Len(uint(n-1))) - 1
 }
 
 // Generate returns an ID with size runes from the generator's alphabet.
